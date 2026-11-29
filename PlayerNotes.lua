@@ -11,7 +11,7 @@ local RATINGS = {
     [-1] = { label = "Negative", icon = "Interface\\RaidFrame\\ReadyCheck-NotReady", color = "|cffff4040" },
 }
 local ORDER = { 1, 0, -1 }
-local MAX_NOTE = 150
+local MAX_NOTE = 4096
 local ADDON_ICON = "Interface\\Icons\\INV_Misc_Note_01"
 
 local function Icon(r, size)
@@ -1065,3 +1065,66 @@ ev:SetScript("OnEvent", function(self, event, ...)
         if pendingFeedback then PromptFeedback() end
     end
 end)
+
+
+-- BEGIN PlayerNotes legacy-key normalization v1
+-- One-time import uses the original addon's MakeKey and the real client's strlower.
+do
+    local migrationFrame = CreateFrame("Frame")
+    migrationFrame:RegisterEvent("ADDON_LOADED")
+    migrationFrame:SetScript("OnEvent", function(self, _, name)
+        if name ~= ADDON then return end
+        self:UnregisterEvent("ADDON_LOADED")
+        local db = PlayerNotesDB
+        if not db or not db.players or not db.legacyMigrationV1 then return end
+        -- Zero is true in Lua, so lastSeen=0 hides a valid updated date in
+        -- PlayerNotes' native display. Unknown dates must be absent, not epoch.
+        if not db.legacyMigrationV1.datesNormalized then
+            local count = 0
+            for _, entry in pairs(db.players) do
+                if entry.legacyNotesV1 or entry.legacyMetadataV1 or entry.legacyIdentityV1 then
+                    local changed = false
+                    for _, field in ipairs({"lastSeen", "updated"}) do
+                        if entry[field] == 0 then entry[field] = nil; changed = true end
+                    end
+                    if changed then count = count + 1 end
+                end
+            end
+            db.legacyMigrationV1.datesNormalized = true
+            db.legacyMigrationV1.dateEntriesFixed = count
+        end
+        if db.legacyMigrationV1.keysNormalized then return end
+        local moves = {}
+        for oldKey, entry in pairs(db.players) do
+            local identity = entry.legacyIdentityV1
+            if identity then
+                local key, display = MakeKey(identity.name, identity.second)
+                if key ~= oldKey then moves[#moves + 1] = {oldKey, key, display, entry} end
+            end
+        end
+        for _, move in ipairs(moves) do
+            local oldKey, key, display, entry = unpack(move)
+            local existing = db.players[key]
+            if existing and existing ~= entry then
+                if entry.note and entry.note ~= "" and not (existing.note or ""):find(entry.note, 1, true) then
+                    existing.note = (existing.note and existing.note ~= "" and existing.note .. "\n" or "") .. entry.note
+                end
+                existing.legacyNotesV1 = existing.legacyNotesV1 or {}
+                for _, record in ipairs(entry.legacyNotesV1 or {}) do
+                    existing.legacyNotesV1[#existing.legacyNotesV1 + 1] = record
+                end
+                existing.legacyMetadataV1 = existing.legacyMetadataV1 or {}
+                for _, record in ipairs(entry.legacyMetadataV1 or {}) do
+                    existing.legacyMetadataV1[#existing.legacyMetadataV1 + 1] = record
+                end
+                if existing.rating == nil then existing.rating = entry.rating end
+            else
+                entry.name = display
+                db.players[key] = entry
+            end
+            db.players[oldKey] = nil
+        end
+        db.legacyMigrationV1.keysNormalized = true
+    end)
+end
+-- END PlayerNotes legacy-key normalization v1
