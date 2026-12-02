@@ -917,6 +917,9 @@ local function SetupMenus()
     if not (Menu and Menu.ModifyMenu) then return end
     local function AddMenu(_, root, ctx)
         if not ctx then return end
+        -- Blizzard's title and divider initializers set protected navigation
+        -- attributes when the menu is rendered.
+        if C_RestrictedActions.IsAddOnRestrictionActive(Enum.AddOnRestrictionType.Combat) then return end
         local key, display, unit
         if ctx.unit then key, display = UnitKey(ctx.unit); unit = key and ctx.unit end
         if not key and ctx.name then key, display = KeyFromText(ctx.name, ctx.server) end
